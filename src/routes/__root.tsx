@@ -15,7 +15,7 @@ export const Route = createRootRoute({
         name: "description",
         content: "Ouça suas músicas e as do YouTube no mesmo player.",
       },
-      { name: "theme-color", content: "#09090b" },
+      { name: "theme-color", content: "#020604" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
     ],
