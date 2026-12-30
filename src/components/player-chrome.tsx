@@ -86,7 +86,7 @@ export function PlayerChrome() {
           current
             ? expanded
               ? "fixed inset-0 z-40 flex flex-col bg-bg"
-              : "fixed inset-x-0 bottom-16 z-30 border-t border-border bg-surface md:inset-x-auto md:right-0 md:bottom-0 md:left-60"
+              : "fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 border-t border-border bg-surface md:inset-x-auto md:right-0 md:bottom-0 md:left-60"
             : "pointer-events-none fixed top-0 -left-96 z-30 h-16 w-64 overflow-hidden opacity-0"
         }
       >
@@ -99,7 +99,7 @@ export function PlayerChrome() {
                 className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-3xl"
               />
             ) : null}
-            <div className="relative mx-auto flex w-full max-w-lg flex-1 flex-col px-4 pt-4 pb-8">
+            <div className="relative mx-auto flex w-full max-w-lg flex-1 flex-col px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
               <div className="flex h-16 items-center justify-between">
                 <button
                   type="button"

@@ -22,6 +22,7 @@ function emit() {
 
 function standalone() {
   return (
+    /SintoniaAndroid\//.test(navigator.userAgent) ||
     window.matchMedia("(display-mode: standalone)").matches ||
     ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone))
   );

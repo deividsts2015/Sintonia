@@ -52,7 +52,7 @@ export function AppShell() {
       <aside className="fixed top-0 bottom-16 left-0 z-20 hidden w-60 flex-col bg-surface px-3 py-5 md:flex">
         <div className="mb-6 flex items-center gap-2 px-3">
           <Disc3 className="size-5 text-primary" />
-          <span className="text-lg font-semibold tracking-tight">Sintonia</span>
+          <span className="font-mono text-lg font-bold tracking-widest text-primary uppercase [text-shadow:0_0_14px_rgb(0_255_136/0.65)]">Sintonia</span>
         </div>
         <nav className="flex flex-col gap-1">
           {NAV.map((item) => {
@@ -95,9 +95,9 @@ export function AppShell() {
         </p>
       </aside>
 
-      <header className="sticky top-0 z-20 flex items-center gap-2 bg-bg/90 px-4 py-3 backdrop-blur md:hidden">
+      <header className="safe-t sticky top-0 z-20 flex items-center gap-2 border-b border-border/70 bg-bg/90 px-4 pb-3 backdrop-blur md:hidden">
         <Disc3 className="size-5 text-primary" />
-        <span className="text-lg font-semibold tracking-tight">Sintonia</span>
+        <span className="font-mono text-lg font-bold tracking-widest text-primary uppercase [text-shadow:0_0_14px_rgb(0_255_136/0.65)]">Sintonia</span>
         <InstallApp compact />
       </header>
 
