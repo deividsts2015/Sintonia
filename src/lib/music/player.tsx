@@ -1,0 +1,435 @@
+import { useEffect, useRef } from "react";
+import { create } from "zustand";
+import { toast } from "sonner";
+import { useLibrary } from "@/lib/music/library";
+import { loadAudioUrl } from "@/lib/music/local-db";
+import { relatedTracks } from "@/lib/music/youtube";
+import type { Track } from "@/lib/music/types";
+
+export type RepeatMode = "off" | "all" | "one";
+
+type PlayerState = {
+  queue: Track[];
+  index: number;
+  playing: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  expanded: boolean;
+  playTrack: (track: Track, queue?: Track[]) => void;
+  toggle: () => void;
+  next: () => void;
+  prev: () => void;
+  seekRatio: (ratio: number) => void;
+  setVolume: (volume: number) => void;
+  toggleMuted: () => void;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  enqueue: (track: Track) => void;
+  removeAt: (index: number) => void;
+  setExpanded: (expanded: boolean) => void;
+};
+
+type YTPlayer = {
+  loadVideoById: (id: string) => void;
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead: boolean) => void;
+  setVolume: (volume: number) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  getVideoData?: () => { video_id?: string };
+  destroy?: () => void;
+};
+
+type YTEvent = { data: number; target: YTPlayer };
+
+declare global {
+  interface Window {
+    YT?: { Player: new (el: HTMLElement, opts: unknown) => YTPlayer };
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let audioEl: HTMLAudioElement | null = null;
+let yt: YTPlayer | null = null;
+let hostEl: HTMLDivElement | null = null;
+let scriptRequested = false;
+let errorStreak = 0;
+let generation = 0;
+
+function currentTrack(): Track | null {
+  const { queue, index } = usePlayer.getState();
+  return queue[index] ?? null;
+}
+
+function applyVolume() {
+  const { volume, muted } = usePlayer.getState();
+  const level = muted ? 0 : volume;
+  yt?.setVolume(Math.round(level * 100));
+  if (audioEl) audioEl.volume = level;
+}
+
+function waitForHost(): Promise<void> {
+  if (hostEl || yt) return Promise.resolve();
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (hostEl || yt || Date.now() - started > 2500) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, 40);
+  });
+}
+
+function handleEnded() {
+  if (usePlayer.getState().repeat === "one") {
+    const track = currentTrack();
+    if (track?.source === "local" && audioEl) {
+      audioEl.currentTime = 0;
+      void audioEl.play();
+    } else {
+      yt?.seekTo(0, true);
+      yt?.playVideo();
+    }
+    return;
+  }
+  usePlayer.getState().next();
+}
+
+function ensureYt(videoId: string) {
+  const boot = () => {
+    if (!hostEl || !window.YT?.Player) return;
+    if (!yt) {
+      const node = hostEl;
+      yt = new window.YT.Player(node, {
+        videoId,
+        playerVars: {
+          autoplay: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: (ev: YTEvent) => {
+            applyVolume();
+            if (usePlayer.getState().playing) ev.target.playVideo();
+          },
+          onStateChange: (ev: YTEvent) => {
+            const track = currentTrack();
+            if (!track || track.source !== "youtube") return;
+            const playingId = ev.target.getVideoData?.().video_id;
+            if (playingId && playingId !== track.id) return;
+            if (ev.data === 1) {
+              errorStreak = 0;
+              usePlayer.setState({ playing: true });
+            } else if (ev.data === 2) {
+              usePlayer.setState({ playing: false });
+            } else if (ev.data === 0) {
+              handleEnded();
+            }
+          },
+          onError: () => {
+            errorStreak += 1;
+            if (errorStreak >= 3) {
+              usePlayer.setState({ playing: false });
+              toast.error("Não consegui tocar as próximas faixas.");
+              return;
+            }
+            toast.error("Esse vídeo não toca embutido. Pulando.");
+            usePlayer.getState().next();
+          },
+        },
+      });
+      return;
+    }
+    yt.loadVideoById(videoId);
+    applyVolume();
+  };
+
+  if (window.YT?.Player) {
+    boot();
+    return;
+  }
+  const previous = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    previous?.();
+    boot();
+  };
+  if (!scriptRequested) {
+    scriptRequested = true;
+    const script = document.createElement("script");
+    script.src = "https://www.youtube.com/iframe_api";
+    document.body.appendChild(script);
+  }
+}
+
+async function startPlayback(track: Track) {
+  const gen = ++generation;
+  useLibrary.getState().remember(track);
+  useLibrary.getState().touchRecent(track);
+  if (track.source === "local") {
+    try {
+      yt?.pauseVideo();
+    } catch {
+      /* player ainda não pronto */
+    }
+    const url = await loadAudioUrl(track.id);
+    if (gen !== generation) return;
+    if (!url || !audioEl) {
+      toast.error("Não achei esse arquivo neste aparelho.");
+      usePlayer.setState({ playing: false });
+      return;
+    }
+    audioEl.src = url;
+    applyVolume();
+    try {
+      await audioEl.play();
+      if (gen === generation) usePlayer.setState({ playing: true });
+    } catch {
+      if (gen === generation) {
+        usePlayer.setState({ playing: false });
+        toast.message("Toque em play para continuar.");
+      }
+    }
+    return;
+  }
+  audioEl?.pause();
+  await waitForHost();
+  await new Promise((resolve) => {
+    requestAnimationFrame(() => resolve(null));
+  });
+  if (gen !== generation) return;
+  ensureYt(track.id);
+}
+
+function armQueue(track: Track, queue: Track[] | undefined) {
+  const list = queue && queue.length > 0 ? queue : [track];
+  const index = Math.max(
+    0,
+    list.findIndex((item) => item.id === track.id),
+  );
+  const chosen = list[index] ?? track;
+  usePlayer.setState({
+    queue: list,
+    index,
+    playing: true,
+    currentTime: 0,
+    duration: chosen.durationSec ?? 0,
+  });
+  void startPlayback(chosen);
+}
+
+export const usePlayer = create<PlayerState>((set, get) => ({
+  queue: [],
+  index: 0,
+  playing: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.9,
+  muted: false,
+  shuffle: false,
+  repeat: "off",
+  expanded: false,
+  playTrack: (track, queue) => {
+    const current = currentTrack();
+    if (current?.id === track.id) {
+      get().toggle();
+      return;
+    }
+    errorStreak = 0;
+    armQueue(track, queue);
+  },
+  toggle: () => {
+    const track = currentTrack();
+    if (!track) return;
+    if (get().playing) {
+      if (track.source === "youtube") yt?.pauseVideo();
+      else audioEl?.pause();
+      set({ playing: false });
+      return;
+    }
+    set({ playing: true });
+    if (track.source === "youtube") {
+      if (yt) yt.playVideo();
+      else void startPlayback(track);
+    } else if (audioEl?.src) {
+      void audioEl.play().catch(() => set({ playing: false }));
+    } else {
+      void startPlayback(track);
+    }
+  },
+  next: () => {
+    const { queue, index, repeat } = get();
+    if (queue.length === 0) return;
+    if (index < queue.length - 1) {
+      const track = queue[index + 1];
+      set({ index: index + 1, currentTime: 0, playing: true, duration: track.durationSec ?? 0 });
+      void startPlayback(track);
+      return;
+    }
+    if (repeat === "all") {
+      const track = queue[0];
+      set({ index: 0, currentTime: 0, playing: true, duration: track.durationSec ?? 0 });
+      void startPlayback(track);
+      return;
+    }
+    const current = queue[index];
+    if (current?.source === "youtube") {
+      void relatedTracks({ data: { videoId: current.id } })
+        .then((more) => {
+          const fresh = more.filter((track) => !queue.some((item) => item.id === track.id));
+          if (!fresh.length) {
+            set({ playing: false });
+            return;
+          }
+          const track = fresh[0];
+          for (const item of fresh) useLibrary.getState().remember(item);
+          set({
+            queue: [...queue, ...fresh].slice(0, 60),
+            index: index + 1,
+            playing: true,
+            currentTime: 0,
+            duration: track.durationSec ?? 0,
+          });
+          void startPlayback(track);
+        })
+        .catch(() => set({ playing: false }));
+      return;
+    }
+    set({ playing: false });
+  },
+  prev: () => {
+    const { currentTime, index, queue } = get();
+    if (currentTime > 3 || index === 0) {
+      get().seekRatio(0);
+      const track = currentTrack();
+      if (track && get().playing) {
+        if (track.source === "youtube") yt?.playVideo();
+        else void audioEl?.play();
+      }
+      return;
+    }
+    const track = queue[index - 1];
+    set({ index: index - 1, currentTime: 0, playing: true, duration: track.durationSec ?? 0 });
+    void startPlayback(track);
+  },
+  seekRatio: (ratio) => {
+    const duration = get().duration;
+    const time = Math.max(0, Math.min(1, ratio)) * (duration || 0);
+    set({ currentTime: time });
+    const track = currentTrack();
+    if (!track) return;
+    if (track.source === "youtube") yt?.seekTo(time, true);
+    else if (audioEl) audioEl.currentTime = time;
+  },
+  setVolume: (volume) => {
+    const next = Math.max(0, Math.min(1, volume));
+    set({ volume: next, muted: false });
+    applyVolume();
+  },
+  toggleMuted: () => {
+    set({ muted: !get().muted });
+    applyVolume();
+  },
+  toggleShuffle: () => {
+    const { shuffle, queue, index } = get();
+    if (shuffle) {
+      set({ shuffle: false });
+      return;
+    }
+    const current = queue[index];
+    const rest = queue.filter((_, i) => i !== index);
+    for (let i = rest.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
+    set({ shuffle: true, queue: current ? [current, ...rest] : rest, index: current ? 0 : index });
+  },
+  cycleRepeat: () => {
+    const order: RepeatMode[] = ["off", "all", "one"];
+    const i = order.indexOf(get().repeat);
+    set({ repeat: order[(i + 1) % order.length] });
+  },
+  enqueue: (track) => {
+    useLibrary.getState().remember(track);
+    const { queue, index } = get();
+    if (queue.length === 0) {
+      armQueue(track, [track]);
+      return;
+    }
+    if (queue.some((item) => item.id === track.id)) {
+      toast.message("Essa faixa já está na fila.");
+      return;
+    }
+    const next = [...queue];
+    next.splice(index + 1, 0, track);
+    set({ queue: next });
+    toast.success("Entrou na fila.");
+  },
+  removeAt: (at) => {
+    const { queue, index } = get();
+    if (!queue[at]) return;
+    const next = queue.filter((_, i) => i !== at);
+    let nextIndex = index;
+    if (at < index) nextIndex = index - 1;
+    if (at === index) {
+      nextIndex = Math.min(at, next.length - 1);
+      set({ queue: next, index: Math.max(0, nextIndex), currentTime: 0 });
+      const track = next[nextIndex];
+      if (track) void startPlayback(track);
+      else set({ playing: false, queue: [], index: 0 });
+      return;
+    }
+    set({ queue: next, index: nextIndex });
+  },
+  setExpanded: (expanded) => set({ expanded }),
+}));
+
+export function bindAudioElement(node: HTMLAudioElement | null) {
+  audioEl = node;
+  if (!node) return;
+  node.volume = usePlayer.getState().volume;
+  node.onended = () => {
+    const track = currentTrack();
+    if (track?.source === "local") handleEnded();
+  };
+  node.ontimeupdate = () => {
+    const track = currentTrack();
+    if (track?.source !== "local") return;
+    usePlayer.setState({
+      currentTime: node.currentTime || 0,
+      duration: Number.isFinite(node.duration) ? node.duration : track.durationSec ?? 0,
+    });
+  };
+}
+
+export function bindHostElement(node: HTMLDivElement | null) {
+  hostEl = node;
+}
+
+export function PlayerEngine() {
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => {
+    bindAudioElement(audioRef.current);
+    const timer = setInterval(() => {
+      const track = currentTrack();
+      if (!track || track.source !== "youtube" || !yt || !usePlayer.getState().playing) return;
+      const duration = yt.getDuration?.() || 0;
+      const currentTime = yt.getCurrentTime?.() || 0;
+      if (duration > 0) usePlayer.setState({ currentTime, duration });
+    }, 500);
+    return () => {
+      clearInterval(timer);
+      bindAudioElement(null);
+    };
+  }, []);
+
+  return <audio ref={audioRef} preload="auto" className="hidden" />;
+}
