@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.deividsts2015.sintonia",
+    "sha256_cert_fingerprints": ["FD:D8:0D:C9:DA:BE:E5:7B:C1:FE:62:3E:EC:C9:FF:6B:E9:05:E7:8B:4C:67:F2:31:83:95:DA:98:03:53:75:7B"]
+  }
+}]
