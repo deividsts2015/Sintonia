@@ -3,16 +3,16 @@
 @theme {
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --color-bg: #09090b;
-  --color-surface: #141416;
-  --color-surface-2: #222226;
-  --color-fg: #fafafa;
-  --color-muted: #8d8d98;
-  --color-primary: #ff4d3a;
-  --color-primary-fg: #ffffff;
-  --color-border: #2c2c31;
-  --color-danger: #ff4d3a;
-  --color-scrim: #050506;
+  --color-bg: #020604;
+  --color-surface: #06110b;
+  --color-surface-2: #0a2015;
+  --color-fg: #eafff3;
+  --color-muted: #8fc7a8;
+  --color-primary: #00ff88;
+  --color-primary-fg: #00140a;
+  --color-border: #145c38;
+  --color-danger: #ff3860;
+  --color-scrim: #010302;
 }
 
 @layer base {
@@ -29,16 +29,64 @@
   body {
     margin: 0;
     min-height: 100dvh;
-    background: var(--color-bg);
+    background:
+      radial-gradient(circle at 85% -10%, rgb(0 255 136 / 0.16), transparent 34rem),
+      radial-gradient(circle at -15% 35%, rgb(0 229 255 / 0.1), transparent 28rem),
+      var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
     overflow-x: hidden;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(rgb(0 255 136 / 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(0 255 136 / 0.045) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: linear-gradient(to bottom, black, transparent 78%);
+  }
+
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0.16;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 3px,
+      rgb(0 255 136 / 0.08) 4px
+    );
   }
 
   h1,
   h2,
   h3 {
     text-wrap: balance;
+    text-shadow: 0 0 18px rgb(0 255 136 / 0.22);
+  }
+
+  .bg-primary {
+    box-shadow: 0 0 18px rgb(0 255 136 / 0.42), 0 0 42px rgb(0 255 136 / 0.16);
+  }
+
+  .bg-surface {
+    box-shadow: inset 0 1px 0 rgb(0 255 136 / 0.08);
+  }
+
+  .safe-t {
+    padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  }
+
+  .safe-b {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   :focus-visible {
@@ -102,7 +150,7 @@
 .mini-art {
   position: fixed;
   z-index: 40;
-  bottom: calc(4rem + 0.5rem);
+  bottom: calc(4rem + env(safe-area-inset-bottom, 0px) + 0.5rem);
   left: 0.75rem;
   width: 3rem;
   height: 3rem;
