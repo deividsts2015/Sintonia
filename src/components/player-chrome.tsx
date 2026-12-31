@@ -81,6 +81,22 @@ export function PlayerChrome() {
     <>
       <PlayerEngine />
       {art}
+      {current ? (
+        <div className="pip-card" aria-hidden="true">
+          <Cover track={current} className="pip-card-cover" />
+          <span className="pip-card-text">
+            <span className="pip-card-title">{current.title}</span>
+            <span className="pip-card-artist">{current.artist}</span>
+          </span>
+          {playing ? (
+            <span className="eq pip-card-eq" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <section
         className={
           current
