@@ -571,6 +571,12 @@ export function PlayerEngine() {
     installVisibilityShield();
     bindAudioElement(audioRef.current);
     // Botões da notificação do APK chamam esta função.
+    // PiP compacto do APK: só alterna uma classe no <html>; nada é
+    // desmontado, o iframe do YouTube continua montado e tocando atrás
+    // do cartão mínimo (ver .sintonia-pip em styles.css).
+    window.__sintoniaPipMode = (on: boolean) => {
+      document.documentElement.classList.toggle("sintonia-pip", Boolean(on));
+    };
     window.__sintoniaNativeCommand = (command: string) => {
       const player = usePlayer.getState();
       if (command === "play" && !player.playing) player.toggle();
@@ -623,6 +629,8 @@ export function PlayerEngine() {
       clearInterval(timer);
       unsubscribe();
       delete window.__sintoniaNativeCommand;
+      delete window.__sintoniaPipMode;
+      document.documentElement.classList.remove("sintonia-pip");
       bindAudioElement(null);
     };
   }, []);

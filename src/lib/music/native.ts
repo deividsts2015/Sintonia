@@ -21,6 +21,8 @@ declare global {
     __sintoniaPermissionResult?: (granted: boolean) => void;
     /** Chamado pelos botões da notificação: play|pause|next|prev. */
     __sintoniaNativeCommand?: (command: string) => void;
+    /** Chamado pelo Android ao entrar/sair do PiP compacto (1.1.4+). */
+    __sintoniaPipMode?: (on: boolean) => void;
   }
 }
 
