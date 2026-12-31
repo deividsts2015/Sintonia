@@ -1,10 +1,35 @@
 import { useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { Heart, ListPlus, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Download, Heart, ListPlus, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Cover } from "@/components/cover";
 import { useLibrary } from "@/lib/music/library";
 import { usePlayer } from "@/lib/music/player";
-import { formatDuration, type Track } from "@/lib/music/types";
+import { formatDuration, SOURCE_LABEL, type Track } from "@/lib/music/types";
+
+/** Baixa o áudio direto (Audius/Archive/podcast); sem CORS abre o arquivo. */
+async function downloadTrackAudio(track: Track) {
+  if (!track.url) return;
+  const ext = track.url.split("?")[0].match(/\.(mp3|ogg|oga|m4a|aac|opus|wav)$/i)?.[1] ?? "mp3";
+  const fileName = `${track.artist} - ${track.title}`.replace(/[\\/:*?"<>|]/g, " ").slice(0, 90) + `.${ext}`;
+  try {
+    const response = await fetch(track.url);
+    if (!response.ok) throw new Error("download falhou");
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+    toast.success("Download iniciado.");
+  } catch {
+    window.open(track.url, "_blank", "noopener");
+    toast.message("Abri o arquivo em outra aba para baixar.");
+  }
+}
 
 export function SectionTitle({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -122,6 +147,19 @@ function AddMenu({ track }: { track: Track }) {
             <Plus className="size-4" />
             Adicionar à fila
           </button>
+          {(track.source === "audius" || track.source === "archive" || track.source === "podcast") && track.url ? (
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-surface-2"
+              onClick={() => {
+                void downloadTrackAudio(track);
+                setOpen(false);
+              }}
+            >
+              <Download className="size-4" />
+              Baixar áudio
+            </button>
+          ) : null}
           <p className="px-2 pt-2 pb-1 text-xs text-muted">Playlists</p>
           <div className="max-h-40 overflow-y-auto">
             {playlists.length === 0 ? <p className="px-2 py-1 text-xs text-muted">Nenhuma ainda.</p> : null}
@@ -199,10 +237,17 @@ export function TrackRow({
           ) : null}
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm font-medium text-fg">{track.title}</span>
+          <span className="flex items-center gap-2">
+            <span className="truncate text-sm font-medium text-fg">{track.title}</span>
+            {SOURCE_LABEL[track.source] ? (
+              <span className="shrink-0 rounded-full border border-primary/50 px-1.5 py-px text-[10px] font-semibold tracking-wide text-primary uppercase">
+                {SOURCE_LABEL[track.source]}
+              </span>
+            ) : null}
+          </span>
           <span className="block truncate text-xs text-muted">
             {track.artist}
-            {track.source === "local" || track.source === "device" ? " · neste aparelho" : track.live ? " · ao vivo" : track.source === "podcast" ? " · podcast" : ""}
+            {track.source === "local" || track.source === "device" ? " · neste aparelho" : track.live ? " · ao vivo" : ""}
           </span>
         </span>
       </button>
