@@ -61,6 +61,10 @@ let scriptRequested = false;
 let errorStreak = 0;
 let generation = 0;
 
+function isAudioSource(track: Track | null | undefined): boolean {
+  return Boolean(track && track.source !== "youtube");
+}
+
 function currentTrack(): Track | null {
   const { queue, index } = usePlayer.getState();
   return queue[index] ?? null;
@@ -89,7 +93,7 @@ function waitForHost(): Promise<void> {
 function handleEnded() {
   if (usePlayer.getState().repeat === "one") {
     const track = currentTrack();
-    if (track?.source === "local" && audioEl) {
+    if (track && isAudioSource(track) && !track.live && audioEl) {
       audioEl.currentTime = 0;
       void audioEl.play();
     } else {
@@ -173,20 +177,30 @@ async function startPlayback(track: Track) {
   const gen = ++generation;
   useLibrary.getState().remember(track);
   useLibrary.getState().touchRecent(track);
-  if (track.source === "local") {
+  if (isAudioSource(track)) {
     try {
       yt?.pauseVideo();
     } catch {
       /* player ainda não pronto */
     }
-    const url = await loadAudioUrl(track.id);
+    const url = track.source === "local" ? await loadAudioUrl(track.id) : track.url;
     if (gen !== generation) return;
     if (!url || !audioEl) {
-      toast.error("Não achei esse arquivo neste aparelho.");
+      toast.error(
+        track.source === "local"
+          ? "Não achei esse arquivo neste aparelho."
+          : "Essa estação/episódio não tem endereço de áudio válido.",
+      );
+      usePlayer.setState({ playing: false });
+      return;
+    }
+    if (track.source !== "local" && !url.startsWith("https://")) {
+      toast.error("Esse áudio só existe em endereço inseguro (http) e o navegador bloqueia.");
       usePlayer.setState({ playing: false });
       return;
     }
     audioEl.src = url;
+    if (track.live) audioEl.load();
     applyVolume();
     try {
       await audioEl.play();
@@ -194,7 +208,11 @@ async function startPlayback(track: Track) {
     } catch {
       if (gen === generation) {
         usePlayer.setState({ playing: false });
-        toast.message("Toque em play para continuar.");
+        toast.error(
+          track.live
+            ? "Não consegui conectar nessa rádio agora. Tente outra estação."
+            : "Não consegui tocar esse áudio. Toque em play para tentar de novo.",
+        );
       }
     }
     return;
@@ -258,6 +276,12 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (track.source === "youtube") {
       if (yt) yt.playVideo();
       else void startPlayback(track);
+    } else if (track.live && track.url && audioEl) {
+      // Volta para a borda do ao vivo em vez de retomar do buffer velho.
+      audioEl.src = track.url;
+      audioEl.load();
+      applyVolume();
+      void audioEl.play().catch(() => set({ playing: false }));
     } else if (audioEl?.src) {
       void audioEl.play().catch(() => set({ playing: false }));
     } else {
@@ -302,11 +326,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         .catch(() => set({ playing: false }));
       return;
     }
+    audioEl?.pause();
     set({ playing: false });
   },
   prev: () => {
     const { currentTime, index, queue } = get();
-    if (currentTime > 3 || index === 0) {
+    const current = queue[index];
+    if (current?.live && index === 0) return;
+    if (!current?.live && (currentTime > 3 || index === 0)) {
       get().seekRatio(0);
       const track = currentTrack();
       if (track && get().playing) {
@@ -320,6 +347,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     void startPlayback(track);
   },
   seekRatio: (ratio) => {
+    if (currentTrack()?.live) return;
     const duration = get().duration;
     const time = Math.max(0, Math.min(1, ratio)) * (duration || 0);
     set({ currentTime: time });
@@ -397,14 +425,28 @@ export function bindAudioElement(node: HTMLAudioElement | null) {
   node.volume = usePlayer.getState().volume;
   node.onended = () => {
     const track = currentTrack();
-    if (track?.source === "local") handleEnded();
+    if (track && isAudioSource(track) && !track.live) handleEnded();
+  };
+  node.onerror = () => {
+    const track = currentTrack();
+    if (!track || !isAudioSource(track) || !usePlayer.getState().playing) return;
+    usePlayer.setState({ playing: false });
+    toast.error(
+      track.live
+        ? "A rádio caiu ou não respondeu. Tente outra estação."
+        : "Esse áudio não carregou. Tente de novo ou pule para o próximo.",
+    );
   };
   node.ontimeupdate = () => {
     const track = currentTrack();
-    if (track?.source !== "local") return;
+    if (!track || !isAudioSource(track)) return;
+    if (track.live) {
+      usePlayer.setState({ currentTime: node.currentTime || 0, duration: 0 });
+      return;
+    }
     usePlayer.setState({
       currentTime: node.currentTime || 0,
-      duration: Number.isFinite(node.duration) ? node.duration : track.durationSec ?? 0,
+      duration: Number.isFinite(node.duration) && node.duration > 0 ? node.duration : track.durationSec ?? 0,
     });
   };
 }

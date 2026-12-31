@@ -1,4 +1,4 @@
-export type TrackSource = "youtube" | "local";
+export type TrackSource = "youtube" | "local" | "stream" | "podcast";
 
 export type Track = {
   id: string;
@@ -7,6 +7,10 @@ export type Track = {
   artist: string;
   durationSec: number | null;
   thumbnail: string;
+  /** URL direta de áudio (rádio ao vivo ou episódio de podcast). */
+  url?: string;
+  /** true para rádio ao vivo: sem seek, duração infinita. */
+  live?: boolean;
 };
 
 export type HomeShelf = {
