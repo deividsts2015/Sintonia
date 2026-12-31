@@ -170,3 +170,76 @@
   width: 100%;
   height: 100%;
 }
+
+/* PiP compacto (APK 1.1.4+): janelinha larga e baixa ao sair com YouTube
+   tocando. Só CSS — nenhum componente desmonta, o iframe segue tocando
+   atrás do cartão opaco. */
+.pip-card {
+  display: none;
+}
+
+html.sintonia-pip header,
+html.sintonia-pip nav,
+html.sintonia-pip main,
+html.sintonia-pip aside,
+html.sintonia-pip section,
+html.sintonia-pip [data-sonner-toaster] {
+  display: none !important;
+}
+
+html.sintonia-pip .pip-card {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  background:
+    radial-gradient(120% 220% at 0% 50%, rgb(0 255 136 / 0.16), transparent 55%),
+    var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-fg);
+  overflow: hidden;
+}
+
+.pip-card-cover {
+  height: 100%;
+  aspect-ratio: 1;
+  max-height: 5.5rem;
+  flex: none;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  font-size: 1.4rem;
+}
+
+.pip-card-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.pip-card-title {
+  overflow: hidden;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pip-card-artist {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pip-card-eq {
+  flex: none;
+  align-self: center;
+}
