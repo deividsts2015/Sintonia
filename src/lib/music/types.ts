@@ -1,4 +1,12 @@
-export type TrackSource = "youtube" | "local" | "stream" | "podcast" | "device";
+export type TrackSource = "youtube" | "local" | "stream" | "podcast" | "device" | "audius" | "archive";
+
+/** Selo da fonte mostrado nos resultados de busca. */
+export const SOURCE_LABEL: Partial<Record<TrackSource, string>> = {
+  youtube: "YouTube",
+  audius: "Audius",
+  archive: "Archive",
+  podcast: "Podcast",
+};
 
 export type Track = {
   id: string;
