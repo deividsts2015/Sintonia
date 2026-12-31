@@ -7,6 +7,7 @@ import { useLibrary, type Playlist } from "@/lib/music/library";
 import { deleteAudioFile, saveAudioFile } from "@/lib/music/local-db";
 import { useNav } from "@/lib/music/nav";
 import { usePlayer } from "@/lib/music/player";
+import type { Track } from "@/lib/music/types";
 
 type Tab = "likes" | "playlists" | "device" | "recent";
 
@@ -184,7 +185,7 @@ function PlaylistCard({
   onOpen,
 }: {
   playlist: Playlist;
-  tracks: Record<string, { id: string; thumbnail: string; title: string; artist: string; source: "youtube" | "local"; durationSec: number | null }>;
+  tracks: Record<string, Track>;
   onOpen: () => void;
 }) {
   const first = tracks[playlist.trackIds[0]];
