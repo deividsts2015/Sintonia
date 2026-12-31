@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { RefreshCw, Smartphone, Upload } from "lucide-react";
+import { Download, RefreshCw, Smartphone, Upload } from "lucide-react";
 import { Cover } from "@/components/cover";
 import { SectionTitle, TrackRow } from "@/components/track-row";
 import { useLibrary, type Playlist } from "@/lib/music/library";
+import { removeDownload } from "@/lib/music/downloads";
 import { deleteAudioFile, saveAudioFile } from "@/lib/music/local-db";
+import { formatBytes } from "@/lib/music/player-utils";
 import { useNav } from "@/lib/music/nav";
 import { isNativeApp, loadDeviceTracks, nativeBridge } from "@/lib/music/native";
 import { usePlayer } from "@/lib/music/player";
 import type { Track } from "@/lib/music/types";
 
-type Tab = "likes" | "playlists" | "device" | "recent";
+type Tab = "likes" | "playlists" | "downloads" | "device" | "recent";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "likes", label: "Curtidas" },
   { id: "playlists", label: "Playlists" },
+  { id: "downloads", label: "Baixadas" },
   { id: "device", label: "Neste aparelho" },
   { id: "recent", label: "Recentes" },
 ];
@@ -29,6 +32,9 @@ export function LibraryView() {
   const likedIds = useLibrary((s) => s.likedIds);
   const recentIds = useLibrary((s) => s.recentIds);
   const localIds = useLibrary((s) => s.localIds);
+  const downloadedIds = useLibrary((s) => s.downloadedIds);
+  const downloadSizes = useLibrary((s) => s.downloadSizes);
+  const [storageNote, setStorageNote] = useState<string | null>(null);
   const tracks = useLibrary((s) => s.tracks);
   const playlists = useLibrary((s) => s.playlists);
   const createPlaylist = useLibrary((s) => s.createPlaylist);
@@ -79,6 +85,28 @@ export function LibraryView() {
   const liked = likedIds.map((id) => tracks[id]).filter((track) => Boolean(track));
   const recents = recentIds.map((id) => tracks[id]).filter((track) => Boolean(track));
   const locals = localIds.map((id) => tracks[id]).filter((track) => Boolean(track));
+  const downloads = downloadedIds.map((id) => tracks[id]).filter((track) => Boolean(track));
+  const downloadsBytes = downloadedIds.reduce((sum, id) => sum + (downloadSizes[id] ?? 0), 0);
+
+  useEffect(() => {
+    if (tab !== "downloads") return;
+    let live = true;
+    navigator.storage
+      ?.estimate?.()
+      .then((estimate) => {
+        if (!live || !estimate.quota) return;
+        const usedPct = estimate.usage != null ? Math.round((estimate.usage / estimate.quota) * 100) : null;
+        setStorageNote(
+          usedPct != null && usedPct >= 80
+            ? `Armazenamento do app em ${usedPct}%: apague downloads antigos se faltar espaço.`
+            : null,
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [tab]);
 
   async function onFiles(list: FileList | null) {
     if (!list?.length) return;
@@ -160,6 +188,58 @@ export function LibraryView() {
               <PlaylistCard key={playlist.id} playlist={playlist} tracks={tracks} onOpen={() => go({ name: "playlist", id: playlist.id })} />
             ))}
           </div>
+        </section>
+      ) : null}
+
+
+      {tab === "downloads" ? (
+        <section className="mt-6">
+          <div className="mb-3 flex items-center gap-2">
+            <Download className="size-4 text-primary" />
+            <p className="text-sm font-medium text-fg">Baixadas no app</p>
+            <span className="text-xs text-muted">
+              {downloads.length} {downloads.length === 1 ? "faixa" : "faixas"} · {formatBytes(downloadsBytes)}
+            </span>
+          </div>
+          <p className="mb-4 text-sm text-muted text-pretty">
+            Audius, Archive e podcasts baixados ficam guardados neste aparelho e tocam sem internet.
+            Pra baixar: menu da faixa → “Baixar no app (offline)”.
+          </p>
+          {storageNote ? <p className="mb-4 text-sm text-danger">{storageNote}</p> : null}
+          {downloads.length ? (
+            <>
+              <button
+                type="button"
+                onClick={() => playTrack(downloads[0], downloads)}
+                className="mb-3 rounded-full bg-primary px-4 py-2 text-sm text-primary-fg"
+              >
+                Tocar baixadas
+              </button>
+              {downloads.map((track) => (
+                <div key={track.id} className="flex items-center">
+                  <div className="min-w-0 flex-1">
+                    <TrackRow track={track} queue={downloads} />
+                  </div>
+                  <span className="hidden shrink-0 text-xs text-muted tabular-nums sm:block">
+                    {formatBytes(downloadSizes[track.id] ?? 0)}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remover download de ${track.title}`}
+                    onClick={() => void removeDownload(track)}
+                    className="grid size-11 shrink-0 place-items-center text-muted"
+                  >
+                    <span className="text-xs">Remover</span>
+                  </button>
+                </div>
+              ))}
+            </>
+          ) : (
+            <Empty
+              title="Nenhum download ainda"
+              body="Busque no Audius, Archive ou Podcasts e use “Baixar no app (offline)” no menu da faixa."
+            />
+          )}
         </section>
       ) : null}
 

@@ -1,39 +1,17 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Download, Podcast, Search } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowLeft, Check, Download, Loader2, Podcast, Search } from "lucide-react";
 import { SectionTitle, TrackRow, TrackSkeleton } from "@/components/track-row";
 import {
   loadPodcastEpisodes,
   searchPodcasts,
   type PodcastShow,
 } from "@/lib/music/radio-podcasts";
+import { downloadOffline, useDownloads } from "@/lib/music/downloads";
+import { useLibrary } from "@/lib/music/library";
 import type { Track } from "@/lib/music/types";
 
 const CATEGORIES = ["Brasil", "Comédia", "Notícias", "Esporte", "True crime", "Negócios", "Tecnologia", "História"];
 
-async function downloadEpisode(track: Track) {
-  if (!track.url) return;
-  const fileName = `${track.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "episodio"}.mp3`;
-  toast.message("Baixando episódio… arquivos grandes podem demorar.");
-  try {
-    const response = await fetch(track.url);
-    if (!response.ok) throw new Error("download falhou");
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = objectUrl;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
-    toast.success("Download iniciado.");
-  } catch {
-    // CORS ou rede: abre o arquivo direto do feed, o navegador baixa/abre por lá.
-    window.open(track.url, "_blank", "noopener,noreferrer");
-    toast.message("Abri o arquivo do episódio em outra aba para baixar.");
-  }
-}
 
 export function PodcastsView() {
   const [draft, setDraft] = useState("Brasil");
@@ -149,15 +127,7 @@ export function PodcastsView() {
                 <div className="min-w-0 flex-1">
                   <TrackRow track={episode} queue={episodes} />
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Baixar ${episode.title}`}
-                  title="Baixar episódio"
-                  onClick={() => void downloadEpisode(episode)}
-                  className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:text-primary"
-                >
-                  <Download className="size-4" />
-                </button>
+                <EpisodeDownloadButton episode={episode} />
               </div>
             ))
           ) : (
@@ -252,5 +222,28 @@ export function PodcastsView() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function EpisodeDownloadButton({ episode }: { episode: Track }) {
+  const downloaded = useLibrary((s) => s.downloadedIds.includes(episode.id));
+  const downloading = useDownloads((s) => s.progress[episode.id]);
+  return (
+    <button
+      type="button"
+      aria-label={downloaded ? `${episode.title} já baixado no app` : `Baixar ${episode.title} no app`}
+      title={downloaded ? "Baixado no app (Biblioteca > Baixadas)" : "Baixar no app (offline)"}
+      disabled={downloaded || Boolean(downloading)}
+      onClick={() => void downloadOffline(episode)}
+      className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:text-primary disabled:opacity-70"
+    >
+      {downloading ? (
+        <Loader2 className="size-4 animate-spin text-primary" />
+      ) : downloaded ? (
+        <Check className="size-4 text-primary" />
+      ) : (
+        <Download className="size-4" />
+      )}
+    </button>
   );
 }
