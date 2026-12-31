@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ExternalLink,
+  Mic2,
   Pause,
   Play,
   Repeat,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Cover } from "@/components/cover";
+import { LyricsPanel } from "@/components/lyrics-panel";
 import { TrackRow } from "@/components/track-row";
 import { useLibrary } from "@/lib/music/library";
 import { bindHostElement, PlayerEngine, usePlayer } from "@/lib/music/player";
@@ -44,6 +46,9 @@ export function PlayerChrome() {
   const liked = useLibrary((s) => (queue[index] ? s.likedIds.includes(queue[index].id) : false));
   const toggleLike = useLibrary((s) => s.toggleLike);
   const current = queue[index] ?? null;
+  const [showLyrics, setShowLyrics] = useState(false);
+  const canLyrics = !!current && !current.live && current.source !== "stream" && current.source !== "podcast";
+  const lyricsOpen = expanded && showLyrics && canLyrics;
   const ratio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
 
   useEffect(() => {
@@ -62,7 +67,7 @@ export function PlayerChrome() {
 
   const art = (
     <div
-      className={`yt-slot overflow-hidden bg-surface-2 ${
+      className={`yt-slot overflow-hidden bg-surface-2 ${lyricsOpen ? "pointer-events-none opacity-0" : ""} ${
         !current
           ? "fixed top-0 left-0 z-0 size-px opacity-0"
           : expanded
@@ -126,9 +131,36 @@ export function PlayerChrome() {
                   <ChevronDown className="size-6" />
                 </button>
                 <p className="text-xs tracking-wide text-muted uppercase">Tocando agora</p>
-                <span className="size-11" />
+                {canLyrics ? (
+                  <button
+                    type="button"
+                    aria-label={showLyrics ? "Mostrar capa" : "Mostrar letra"}
+                    aria-pressed={showLyrics}
+                    onClick={() => setShowLyrics((v) => !v)}
+                    className={`flex h-11 items-center gap-1.5 rounded-full border px-3 font-mono text-xs tracking-widest uppercase ${
+                      showLyrics ? "border-primary text-primary" : "border-border text-muted"
+                    }`}
+                  >
+                    <Mic2 className="size-4" />
+                    Letra
+                  </button>
+                ) : (
+                  <span className="size-11" />
+                )}
               </div>
-              <div className={expanded ? "aspect-video w-full" : "hidden"} />
+              {lyricsOpen && current ? (
+                <LyricsPanel
+                  track={current}
+                  currentTime={currentTime}
+                  duration={duration || current.durationSec || 0}
+                  onSeek={(seconds) => {
+                    const total = duration || current.durationSec || 0;
+                    if (total > 0) seekRatio(Math.min(1, seconds / total));
+                  }}
+                />
+              ) : (
+                <div className={expanded ? "aspect-video w-full" : "hidden"} />
+              )}
               <div className="mt-5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="text-3xl font-semibold tracking-tight text-fg">{current.title}</h2>
