@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useLibrary } from "@/lib/music/library";
 import { loadAudioUrl } from "@/lib/music/local-db";
+import { notifyNativePlayback } from "@/lib/music/native";
 import { relatedTracks } from "@/lib/music/youtube";
 import type { Track } from "@/lib/music/types";
 
@@ -187,7 +188,7 @@ async function startPlayback(track: Track) {
     if (gen !== generation) return;
     if (!url || !audioEl) {
       toast.error(
-        track.source === "local"
+        track.source === "local" || track.source === "device"
           ? "Não achei esse arquivo neste aparelho."
           : "Essa estação/episódio não tem endereço de áudio válido.",
       );
@@ -455,11 +456,64 @@ export function bindHostElement(node: HTMLDivElement | null) {
   hostEl = node;
 }
 
+function syncExternalPlayback() {
+  const track = currentTrack();
+  const playing = usePlayer.getState().playing;
+  notifyNativePlayback(track, playing);
+  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = track
+        ? new MediaMetadata({
+            title: track.title,
+            artist: track.artist,
+            album: track.album ?? "Sintonia",
+            artwork: track.thumbnail ? [{ src: track.thumbnail }] : [],
+          })
+        : null;
+      navigator.mediaSession.playbackState = track ? (playing ? "playing" : "paused") : "none";
+    } catch {
+      /* Media Session indisponível neste navegador */
+    }
+  }
+}
+
 export function PlayerEngine() {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     bindAudioElement(audioRef.current);
+    // Botões da notificação do APK chamam esta função.
+    window.__sintoniaNativeCommand = (command: string) => {
+      const player = usePlayer.getState();
+      if (command === "play" && !player.playing) player.toggle();
+      else if (command === "pause" && player.playing) player.toggle();
+      else if (command === "next") player.next();
+      else if (command === "prev") player.prev();
+    };
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.setActionHandler("play", () => {
+          if (!usePlayer.getState().playing) usePlayer.getState().toggle();
+        });
+        navigator.mediaSession.setActionHandler("pause", () => {
+          if (usePlayer.getState().playing) usePlayer.getState().toggle();
+        });
+        navigator.mediaSession.setActionHandler("nexttrack", () => usePlayer.getState().next());
+        navigator.mediaSession.setActionHandler("previoustrack", () => usePlayer.getState().prev());
+      } catch {
+        /* handlers opcionais */
+      }
+    }
+    let lastKey = "";
+    const unsubscribe = usePlayer.subscribe((state) => {
+      const track = state.queue[state.index] ?? null;
+      const key = `${track?.id ?? ""}|${state.playing}`;
+      if (key !== lastKey) {
+        lastKey = key;
+        syncExternalPlayback();
+      }
+    });
+    syncExternalPlayback();
     const timer = setInterval(() => {
       const track = currentTrack();
       if (!track || track.source !== "youtube" || !yt || !usePlayer.getState().playing) return;
@@ -469,6 +523,8 @@ export function PlayerEngine() {
     }, 500);
     return () => {
       clearInterval(timer);
+      unsubscribe();
+      delete window.__sintoniaNativeCommand;
       bindAudioElement(null);
     };
   }, []);
