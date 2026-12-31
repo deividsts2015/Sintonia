@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { toast } from "sonner";
+import { ensureEqGraph, isEqSafeTrack } from "@/lib/music/equalizer";
 import { useLibrary } from "@/lib/music/library";
+import { fadeFactorForRemaining } from "@/lib/music/player-utils";
 import { loadAudioUrl } from "@/lib/music/local-db";
 import {
   armVisibilityShield,
@@ -15,6 +17,9 @@ import type { Track } from "@/lib/music/types";
 
 export type RepeatMode = "off" | "all" | "one";
 
+/** Timer pra dormir: minutos (com horário-alvo) ou fim da faixa atual. */
+export type SleepTimer = { mode: "minutes"; endsAt: number } | { mode: "track" };
+
 type PlayerState = {
   queue: Track[];
   index: number;
@@ -26,6 +31,9 @@ type PlayerState = {
   shuffle: boolean;
   repeat: RepeatMode;
   expanded: boolean;
+  sleepTimer: SleepTimer | null;
+  sleepRemainingSec: number | null;
+  setSleepTimer: (timer: SleepTimer | null) => void;
   playTrack: (track: Track, queue?: Track[]) => void;
   toggle: () => void;
   next: () => void;
@@ -62,7 +70,30 @@ declare global {
   }
 }
 
-let audioEl: HTMLAudioElement | null = null;
+// Dois elementos: o do EQ só recebe fontes seguras pro WebAudio
+// (blob local/baixada, arquivo do aparelho same-origin); o direto toca
+// streams cross-origin sem grafo, pra nunca serem silenciados por taint.
+let plainEl: HTMLAudioElement | null = null;
+let eqEl: HTMLAudioElement | null = null;
+let fadeFactor = 1;
+
+function isDownloaded(track: Track): boolean {
+  return useLibrary.getState().downloadedIds.includes(track.id);
+}
+
+function elementFor(track: Track | null | undefined): HTMLAudioElement | null {
+  if (!track) return plainEl;
+  return isEqSafeTrack(track, useLibrary.getState().downloadedIds) ? eqEl : plainEl;
+}
+
+function activeEl(): HTMLAudioElement | null {
+  return elementFor(currentTrack());
+}
+
+function pauseAudioElements(except?: HTMLAudioElement | null) {
+  if (plainEl && plainEl !== except) plainEl.pause();
+  if (eqEl && eqEl !== except) eqEl.pause();
+}
 let yt: YTPlayer | null = null;
 let hostEl: HTMLDivElement | null = null;
 let scriptRequested = false;
@@ -120,9 +151,64 @@ function scheduleYouTubeResume() {
 
 function applyVolume() {
   const { volume, muted } = usePlayer.getState();
-  const level = muted ? 0 : volume;
+  const level = (muted ? 0 : volume) * fadeFactor;
   yt?.setVolume(Math.round(level * 100));
-  if (audioEl) audioEl.volume = level;
+  if (plainEl) plainEl.volume = level;
+  if (eqEl) eqEl.volume = level;
+}
+
+function setFade(factor: number) {
+  const next = Math.max(0, Math.min(1, factor));
+  if (Math.abs(next - fadeFactor) < 0.01 && next !== 0 && next !== 1) return;
+  fadeFactor = next;
+  applyVolume();
+}
+
+/** Pausa imposta pelo timer: igual pausa do usuário, sem retomada. */
+function expireSleepTimer() {
+  wantPlaying = false;
+  cancelResume();
+  armVisibilityShield(false);
+  try {
+    yt?.pauseVideo();
+  } catch {
+    /* player ainda não pronto */
+  }
+  pauseAudioElements();
+  usePlayer.setState({ playing: false, sleepTimer: null, sleepRemainingSec: null });
+  setFade(1);
+  toast.message("Timer pra dormir: pausei a música. Bons sonhos.");
+}
+
+/**
+ * Confere o timer por horário-alvo (timestamp), não por contagem de
+ * intervalos: se a página for estrangulada/congelada em segundo plano,
+ * ao acordar ele percebe que venceu e pausa. Limite honesto: se o
+ * sistema congelar a página de vez (tela apagada por muito tempo fora
+ * do APK), a pausa só acontece quando o JS voltar a rodar.
+ */
+function checkSleepTimer() {
+  const { sleepTimer, playing, duration, currentTime } = usePlayer.getState();
+  if (!sleepTimer) return;
+  if (sleepTimer.mode === "minutes") {
+    const remaining = (sleepTimer.endsAt - Date.now()) / 1000;
+    usePlayer.setState({ sleepRemainingSec: Math.max(0, remaining) });
+    if (remaining <= 0) {
+      if (playing) expireSleepTimer();
+      else usePlayer.setState({ sleepTimer: null, sleepRemainingSec: null });
+      return;
+    }
+    setFade(playing ? fadeFactorForRemaining(remaining) : 1);
+    return;
+  }
+  // Fim da faixa: fade nos últimos 10s dela (rádio ao vivo não tem fim).
+  const track = currentTrack();
+  if (!track || track.live || duration <= 0) {
+    setFade(1);
+    return;
+  }
+  const remaining = duration - currentTime;
+  setFade(playing ? fadeFactorForRemaining(remaining) : 1);
 }
 
 function waitForHost(): Promise<void> {
@@ -139,11 +225,16 @@ function waitForHost(): Promise<void> {
 }
 
 function handleEnded() {
+  if (usePlayer.getState().sleepTimer?.mode === "track") {
+    expireSleepTimer();
+    return;
+  }
   if (usePlayer.getState().repeat === "one") {
     const track = currentTrack();
-    if (track && isAudioSource(track) && !track.live && audioEl) {
-      audioEl.currentTime = 0;
-      void audioEl.play();
+    const el = elementFor(track);
+    if (track && isAudioSource(track) && !track.live && el) {
+      el.currentTime = 0;
+      void el.play();
     } else {
       yt?.seekTo(0, true);
       yt?.playVideo();
@@ -245,9 +336,16 @@ async function startPlayback(track: Track) {
     } catch {
       /* player ainda não pronto */
     }
-    const url = track.source === "local" ? await loadAudioUrl(track.id) : track.url;
+    const downloaded = isDownloaded(track);
+    let url =
+      track.source === "local" || downloaded ? await loadAudioUrl(track.id) : track.url;
+    if (!url && downloaded) url = track.url; // blob sumiu: volta pro online
     if (gen !== generation) return;
-    if (!url || !audioEl) {
+    // Elemento pelo que vai tocar de verdade: blob/same-origin vai pro EQ;
+    // fallback online de uma baixada (blob sumiu) vai pro direto, nunca
+    // pro grafo (cross-origin sem CORS silenciaria).
+    const el = url && (url.startsWith("blob:") || track.source === "device") ? eqEl : plainEl;
+    if (!url || !el) {
       toast.error(
         track.source === "local" || track.source === "device"
           ? "Não achei esse arquivo neste aparelho."
@@ -256,18 +354,20 @@ async function startPlayback(track: Track) {
       usePlayer.setState({ playing: false });
       return;
     }
-    if (track.source !== "local" && !url.startsWith("https://")) {
+    if (!url.startsWith("https://") && !url.startsWith("blob:")) {
       toast.error("Esse áudio só existe em endereço inseguro (http) e o navegador bloqueia.");
       usePlayer.setState({ playing: false });
       return;
     }
-    audioEl.src = url;
+    pauseAudioElements(el);
+    if (el === eqEl) ensureEqGraph(el);
+    el.src = url;
     // load() explícito: garante nova seleção de recurso ao trocar de faixa
     // (inclusive retry da mesma faixa do aparelho após um erro).
-    audioEl.load();
+    el.load();
     applyVolume();
     try {
-      await audioEl.play();
+      await el.play();
       if (gen === generation) usePlayer.setState({ playing: true });
     } catch {
       if (gen === generation) {
@@ -281,7 +381,7 @@ async function startPlayback(track: Track) {
     }
     return;
   }
-  audioEl?.pause();
+  pauseAudioElements();
   await waitForHost();
   await new Promise((resolve) => {
     requestAnimationFrame(() => resolve(null));
@@ -321,6 +421,16 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   shuffle: false,
   repeat: "off",
   expanded: false,
+  sleepTimer: null,
+  sleepRemainingSec: null,
+  setSleepTimer: (timer) => {
+    setFade(1);
+    set({
+      sleepTimer: timer,
+      sleepRemainingSec:
+        timer?.mode === "minutes" ? Math.max(0, (timer.endsAt - Date.now()) / 1000) : null,
+    });
+  },
   playTrack: (track, queue) => {
     const current = currentTrack();
     if (current?.id === track.id) {
@@ -339,7 +449,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       cancelResume();
       armVisibilityShield(false);
       if (track.source === "youtube") yt?.pauseVideo();
-      else audioEl?.pause();
+      else pauseAudioElements();
       set({ playing: false });
       return;
     }
@@ -350,14 +460,17 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (track.source === "youtube") {
       if (yt) yt.playVideo();
       else void startPlayback(track);
-    } else if (track.live && track.url && audioEl) {
+    } else if (track.live && track.url && plainEl) {
       // Volta para a borda do ao vivo em vez de retomar do buffer velho.
-      audioEl.src = track.url;
-      audioEl.load();
+      pauseAudioElements(plainEl);
+      plainEl.src = track.url;
+      plainEl.load();
       applyVolume();
-      void audioEl.play().catch(() => set({ playing: false }));
-    } else if (audioEl?.src) {
-      void audioEl.play().catch(() => set({ playing: false }));
+      void plainEl.play().catch(() => set({ playing: false }));
+    } else if (eqEl?.src || plainEl?.src) {
+      const el = elementFor(track)?.src ? elementFor(track) : eqEl?.src ? eqEl : plainEl;
+      if (el && el === eqEl) ensureEqGraph(el);
+      void el?.play().catch(() => set({ playing: false }));
     } else {
       void startPlayback(track);
     }
@@ -411,7 +524,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }
     wantPlaying = false;
     armVisibilityShield(false);
-    audioEl?.pause();
+    pauseAudioElements();
     set({ playing: false });
   },
   prev: () => {
@@ -423,7 +536,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       const track = currentTrack();
       if (track && get().playing) {
         if (track.source === "youtube") yt?.playVideo();
-        else void audioEl?.play();
+        else void activeEl()?.play();
       }
       return;
     }
@@ -442,7 +555,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const track = currentTrack();
     if (!track) return;
     if (track.source === "youtube") yt?.seekTo(time, true);
-    else if (audioEl) audioEl.currentTime = time;
+    else if (activeEl()) activeEl()!.currentTime = time;
   },
   setVolume: (volume) => {
     const next = Math.max(0, Math.min(1, volume));
@@ -507,17 +620,18 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   setExpanded: (expanded) => set({ expanded }),
 }));
 
-export function bindAudioElement(node: HTMLAudioElement | null) {
-  audioEl = node;
+export function bindAudioElement(node: HTMLAudioElement | null, kind: "plain" | "eq" = "plain") {
+  if (kind === "eq") eqEl = node;
+  else plainEl = node;
   if (!node) return;
   node.volume = usePlayer.getState().volume;
   node.onended = () => {
     const track = currentTrack();
-    if (track && isAudioSource(track) && !track.live) handleEnded();
+    if (track && isAudioSource(track) && !track.live && elementFor(track) === node) handleEnded();
   };
   node.onerror = () => {
     const track = currentTrack();
-    if (!track || !isAudioSource(track) || !usePlayer.getState().playing) return;
+    if (!track || !isAudioSource(track) || elementFor(track) !== node || !usePlayer.getState().playing) return;
     usePlayer.setState({ playing: false });
     toast.error(
       track.live
@@ -527,7 +641,7 @@ export function bindAudioElement(node: HTMLAudioElement | null) {
   };
   node.ontimeupdate = () => {
     const track = currentTrack();
-    if (!track || !isAudioSource(track)) return;
+    if (!track || !isAudioSource(track) || elementFor(track) !== node) return;
     if (track.live) {
       usePlayer.setState({ currentTime: node.currentTime || 0, duration: 0 });
       return;
@@ -566,10 +680,12 @@ function syncExternalPlayback() {
 
 export function PlayerEngine() {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const eqAudioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     installVisibilityShield();
-    bindAudioElement(audioRef.current);
+    bindAudioElement(audioRef.current, "plain");
+    bindAudioElement(eqAudioRef.current, "eq");
     // Botões da notificação do APK chamam esta função.
     // PiP compacto do APK: só alterna uma classe no <html>; nada é
     // desmontado, o iframe do YouTube continua montado e tocando atrás
@@ -608,7 +724,10 @@ export function PlayerEngine() {
       }
     });
     syncExternalPlayback();
+    const onVisible = () => checkSleepTimer();
+    document.addEventListener("visibilitychange", onVisible);
     const timer = setInterval(() => {
+      checkSleepTimer();
       const track = currentTrack();
       if (!track || track.source !== "youtube" || !yt || !usePlayer.getState().playing) return;
       // Watchdog: embed pausado com o app minimizado e o usuário querendo
@@ -627,13 +746,20 @@ export function PlayerEngine() {
     }, 500);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       unsubscribe();
       delete window.__sintoniaNativeCommand;
       delete window.__sintoniaPipMode;
       document.documentElement.classList.remove("sintonia-pip");
-      bindAudioElement(null);
+      bindAudioElement(null, "plain");
+      bindAudioElement(null, "eq");
     };
   }, []);
 
-  return <audio ref={audioRef} preload="auto" className="hidden" />;
+  return (
+    <>
+      <audio ref={audioRef} preload="auto" className="hidden" />
+      <audio ref={eqAudioRef} preload="auto" className="hidden" />
+    </>
+  );
 }

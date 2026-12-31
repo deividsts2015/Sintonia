@@ -57,6 +57,24 @@ export async function saveAudioFile(file: File): Promise<Track> {
   return { id, source: "local", title, artist, durationSec, thumbnail: "" };
 }
 
+/** Salva um blob baixado (Audius/Archive/podcast) sob o id da faixa. */
+export async function saveDownloadBlob(id: string, blob: Blob): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("Falha ao salvar o download."));
+    tx.onabort = () => reject(tx.error ?? new Error("Download interrompido ao salvar."));
+  });
+  db.close();
+  const cached = urls.get(id);
+  if (cached) {
+    URL.revokeObjectURL(cached);
+    urls.delete(id);
+  }
+}
+
 const urls = new Map<string, string>();
 
 export async function loadAudioUrl(id: string): Promise<string | null> {

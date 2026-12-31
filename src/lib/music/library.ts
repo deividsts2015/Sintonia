@@ -13,6 +13,8 @@ type LibraryState = {
   likedIds: string[];
   recentIds: string[];
   localIds: string[];
+  downloadedIds: string[];
+  downloadSizes: Record<string, number>;
   tracks: Record<string, Track>;
   playlists: Playlist[];
   remember: (track: Track) => void;
@@ -21,6 +23,8 @@ type LibraryState = {
   touchRecent: (track: Track) => void;
   addLocal: (track: Track) => void;
   removeLocal: (id: string) => void;
+  addDownloaded: (track: Track, sizeBytes: number) => void;
+  removeDownloaded: (id: string) => void;
   createPlaylist: (name: string) => string;
   renamePlaylist: (id: string, name: string) => void;
   deletePlaylist: (id: string) => void;
@@ -33,6 +37,7 @@ function pruneTracks(state: {
   likedIds: string[];
   recentIds: string[];
   localIds: string[];
+  downloadedIds: string[];
   playlists: Playlist[];
   tracks: Record<string, Track>;
 }): Record<string, Track> {
@@ -40,6 +45,7 @@ function pruneTracks(state: {
     ...state.likedIds,
     ...state.recentIds,
     ...state.localIds,
+    ...state.downloadedIds,
     ...state.playlists.flatMap((p) => p.trackIds),
   ]);
   const next: Record<string, Track> = {};
@@ -56,6 +62,8 @@ export const useLibrary = create<LibraryState>()(
       likedIds: [],
       recentIds: [],
       localIds: [],
+      downloadedIds: [],
+      downloadSizes: {},
       tracks: {},
       playlists: [],
       remember: (track) =>
@@ -93,6 +101,19 @@ export const useLibrary = create<LibraryState>()(
           const tracks = { ...s.tracks };
           delete tracks[id];
           return { likedIds, recentIds, localIds, playlists, tracks };
+        }),
+      addDownloaded: (track, sizeBytes) =>
+        set((s) => ({
+          downloadedIds: [track.id, ...s.downloadedIds.filter((id) => id !== track.id)],
+          downloadSizes: { ...s.downloadSizes, [track.id]: sizeBytes },
+          tracks: { ...s.tracks, [track.id]: track },
+        })),
+      removeDownloaded: (id) =>
+        set((s) => {
+          const downloadedIds = s.downloadedIds.filter((x) => x !== id);
+          const downloadSizes = { ...s.downloadSizes };
+          delete downloadSizes[id];
+          return { downloadedIds, downloadSizes, tracks: pruneTracks({ ...s, downloadedIds }) };
         }),
       createPlaylist: (name) => {
         const id = crypto.randomUUID();
