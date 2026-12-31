@@ -1,8 +1,9 @@
 import { useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { Download, Heart, ListPlus, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Check, Download, Heart, ListPlus, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Cover } from "@/components/cover";
+import { downloadOffline, isDownloadable, removeDownload, useDownloads } from "@/lib/music/downloads";
 import { useLibrary } from "@/lib/music/library";
 import { usePlayer } from "@/lib/music/player";
 import { formatDuration, SOURCE_LABEL, type Track } from "@/lib/music/types";
@@ -115,6 +116,8 @@ function LikeButton({ track }: { track: Track }) {
 }
 
 function AddMenu({ track }: { track: Track }) {
+  const downloaded = useLibrary((s) => s.downloadedIds.includes(track.id));
+  const downloading = useDownloads((s) => s.progress[track.id]);
   const playlists = useLibrary((s) => s.playlists);
   const addToPlaylist = useLibrary((s) => s.addToPlaylist);
   const createPlaylist = useLibrary((s) => s.createPlaylist);
@@ -147,6 +150,34 @@ function AddMenu({ track }: { track: Track }) {
             <Plus className="size-4" />
             Adicionar à fila
           </button>
+          {isDownloadable(track) ? (
+            downloaded ? (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-surface-2"
+                onClick={() => {
+                  void removeDownload(track);
+                  setOpen(false);
+                }}
+              >
+                <Check className="size-4 text-primary" />
+                Baixada no app · remover
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(downloading)}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
+                onClick={() => {
+                  void downloadOffline(track);
+                  setOpen(false);
+                }}
+              >
+                <Download className="size-4" />
+                {downloading ? "Baixando…" : "Baixar no app (offline)"}
+              </button>
+            )
+          ) : null}
           {(track.source === "audius" || track.source === "archive" || track.source === "podcast") && track.url ? (
             <button
               type="button"
@@ -157,7 +188,7 @@ function AddMenu({ track }: { track: Track }) {
               }}
             >
               <Download className="size-4" />
-              Baixar áudio
+              Baixar arquivo
             </button>
           ) : null}
           <p className="px-2 pt-2 pb-1 text-xs text-muted">Playlists</p>
@@ -216,6 +247,12 @@ export function TrackRow({
   const currentId = usePlayer((s) => s.queue[s.index]?.id);
   const playing = usePlayer((s) => s.playing);
   const active = currentId === track.id;
+  const downloaded = useLibrary((s) => s.downloadedIds.includes(track.id));
+  const downloading = useDownloads((s) => s.progress[track.id]);
+  const downloadPct =
+    downloading?.total && downloading.total > 0
+      ? Math.min(100, Math.round((downloading.received / downloading.total) * 100))
+      : null;
 
   return (
     <div className={`flex items-center gap-1 rounded-lg px-1 py-1 ${active ? "bg-surface-2" : "hover:bg-surface"}`}>
@@ -247,7 +284,15 @@ export function TrackRow({
           </span>
           <span className="block truncate text-xs text-muted">
             {track.artist}
-            {track.source === "local" || track.source === "device" ? " · neste aparelho" : track.live ? " · ao vivo" : ""}
+            {downloading
+              ? ` · baixando${downloadPct != null ? ` ${downloadPct}%` : "…"}`
+              : downloaded
+                ? " · baixada no app"
+                : track.source === "local" || track.source === "device"
+                  ? " · neste aparelho"
+                  : track.live
+                    ? " · ao vivo"
+                    : ""}
           </span>
         </span>
       </button>

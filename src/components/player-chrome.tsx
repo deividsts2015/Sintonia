@@ -3,12 +3,14 @@ import {
   ChevronDown,
   ExternalLink,
   Mic2,
+  Moon,
   Pause,
   Play,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
+  SlidersHorizontal,
   SkipForward,
   Volume2,
   VolumeX,
@@ -17,7 +19,9 @@ import {
 import { Cover } from "@/components/cover";
 import { LyricsPanel } from "@/components/lyrics-panel";
 import { TrackRow } from "@/components/track-row";
+import { isEqSafeTrack, useEqualizer } from "@/lib/music/equalizer";
 import { useLibrary } from "@/lib/music/library";
+import { EQ_PRESETS, formatCountdown } from "@/lib/music/player-utils";
 import { bindHostElement, PlayerEngine, usePlayer } from "@/lib/music/player";
 import { formatDuration } from "@/lib/music/types";
 
@@ -47,6 +51,17 @@ export function PlayerChrome() {
   const toggleLike = useLibrary((s) => s.toggleLike);
   const current = queue[index] ?? null;
   const [showLyrics, setShowLyrics] = useState(false);
+  const [panel, setPanel] = useState<"timer" | "eq" | null>(null);
+  const sleepTimer = usePlayer((s) => s.sleepTimer);
+  const sleepRemainingSec = usePlayer((s) => s.sleepRemainingSec);
+  const setSleepTimer = usePlayer((s) => s.setSleepTimer);
+  const downloadedIds = useLibrary((s) => s.downloadedIds);
+  const bassDb = useEqualizer((s) => s.bassDb);
+  const trebleDb = useEqualizer((s) => s.trebleDb);
+  const presetId = useEqualizer((s) => s.presetId);
+  const setBass = useEqualizer((s) => s.setBass);
+  const setTreble = useEqualizer((s) => s.setTreble);
+  const applyPreset = useEqualizer((s) => s.applyPreset);
   const canLyrics = !!current && !current.live && current.source !== "stream" && current.source !== "podcast";
   const lyricsOpen = expanded && showLyrics && canLyrics;
   const ratio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
@@ -233,6 +248,150 @@ export function PlayerChrome() {
                   className="w-full"
                 />
               </div>
+
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  aria-pressed={panel === "timer"}
+                  onClick={() => setPanel(panel === "timer" ? null : "timer")}
+                  className={`flex h-11 items-center gap-1.5 rounded-full border px-3 font-mono text-xs tracking-widest uppercase ${
+                    sleepTimer ? "border-primary text-primary" : panel === "timer" ? "border-primary text-primary" : "border-border text-muted"
+                  }`}
+                >
+                  <Moon className="size-4" />
+                  Timer
+                  {sleepTimer?.mode === "minutes" && sleepRemainingSec != null
+                    ? ` ${formatCountdown(sleepRemainingSec)}`
+                    : sleepTimer?.mode === "track"
+                      ? " fim da faixa"
+                      : ""}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={panel === "eq"}
+                  onClick={() => setPanel(panel === "eq" ? null : "eq")}
+                  className={`flex h-11 items-center gap-1.5 rounded-full border px-3 font-mono text-xs tracking-widest uppercase ${
+                    panel === "eq" ? "border-primary text-primary" : "border-border text-muted"
+                  }`}
+                >
+                  <SlidersHorizontal className="size-4" />
+                  Equalizador
+                </button>
+              </div>
+              {panel === "timer" ? (
+                <div className="mt-3 rounded-xl border border-border bg-surface p-4">
+                  <p className="text-sm font-medium text-fg">Timer pra dormir</p>
+                  <p className="mt-1 text-xs text-muted">
+                    Pausa sozinho com fade-out nos últimos 10 segundos, mesmo com o app em segundo plano.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[15, 30, 60].map((minutes) => (
+                      <button
+                        key={minutes}
+                        type="button"
+                        onClick={() => setSleepTimer({ mode: "minutes", endsAt: Date.now() + minutes * 60_000 })}
+                        className="rounded-full border border-border px-4 py-2 text-sm text-fg"
+                      >
+                        {minutes} min
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={current.live}
+                      onClick={() => setSleepTimer({ mode: "track" })}
+                      className="rounded-full border border-border px-4 py-2 text-sm text-fg disabled:opacity-40"
+                    >
+                      Fim da faixa
+                    </button>
+                    {sleepTimer ? (
+                      <button
+                        type="button"
+                        onClick={() => setSleepTimer(null)}
+                        className="rounded-full border border-danger px-4 py-2 text-sm text-danger"
+                      >
+                        Cancelar
+                      </button>
+                    ) : null}
+                  </div>
+                  {sleepTimer ? (
+                    <p className="mt-3 font-mono text-sm text-primary tabular-nums">
+                      {sleepTimer.mode === "minutes" && sleepRemainingSec != null
+                        ? `Pausa em ${formatCountdown(sleepRemainingSec)}`
+                        : "Pausa no fim desta faixa"}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {panel === "eq" ? (
+                <div className="mt-3 rounded-xl border border-border bg-surface p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-fg">Equalizador</p>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] tracking-widest uppercase ${
+                        isEqSafeTrack(current, downloadedIds)
+                          ? "border-primary text-primary"
+                          : "border-border text-muted"
+                      }`}
+                    >
+                      {isEqSafeTrack(current, downloadedIds) ? "Aplicado nesta faixa" : "Indisponível nesta fonte"}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {EQ_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={presetId === preset.id}
+                        onClick={() => applyPreset(preset.id, preset.bassDb, preset.trebleDb)}
+                        className={`rounded-full px-3 py-1.5 text-sm ${
+                          presetId === preset.id ? "bg-primary text-primary-fg" : "border border-border text-fg"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="mt-4 block">
+                    <span className="flex justify-between text-xs text-muted">
+                      <span>Grave</span>
+                      <span className="font-mono tabular-nums">{bassDb > 0 ? `+${bassDb}` : bassDb} dB</span>
+                    </span>
+                    <input
+                      aria-label="Grave"
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={1}
+                      value={bassDb}
+                      onChange={(event) => setBass(Number(event.target.value))}
+                      className="w-full"
+                    />
+                  </label>
+                  <label className="mt-2 block">
+                    <span className="flex justify-between text-xs text-muted">
+                      <span>Agudo</span>
+                      <span className="font-mono tabular-nums">{trebleDb > 0 ? `+${trebleDb}` : trebleDb} dB</span>
+                    </span>
+                    <input
+                      aria-label="Agudo"
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={1}
+                      value={trebleDb}
+                      onChange={(event) => setTreble(Number(event.target.value))}
+                      className="w-full"
+                    />
+                  </label>
+                  <p className="mt-2 text-xs text-muted">
+                    {current.source === "youtube"
+                      ? "O equalizador não se aplica ao YouTube (player embutido). Vale pra músicas do aparelho e faixas baixadas no app."
+                      : isEqSafeTrack(current, downloadedIds)
+                        ? "Ajuste salvo neste aparelho e aplicado nesta faixa."
+                        : "Nesta fonte online o equalizador fica desligado pra não silenciar o stream. Baixe a faixa no app (Audius/Archive/podcast) pra equalizar; o ajuste fica salvo."}
+                  </p>
+                </div>
+              ) : null}
               {current.source === "youtube" ? (
                 <a
                   href={`https://www.youtube.com/watch?v=${current.id}`}
