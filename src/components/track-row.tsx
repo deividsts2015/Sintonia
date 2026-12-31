@@ -202,7 +202,7 @@ export function TrackRow({
           <span className="block truncate text-sm font-medium text-fg">{track.title}</span>
           <span className="block truncate text-xs text-muted">
             {track.artist}
-            {track.source === "local" ? " · neste aparelho" : track.live ? " · ao vivo" : track.source === "podcast" ? " · podcast" : ""}
+            {track.source === "local" || track.source === "device" ? " · neste aparelho" : track.live ? " · ao vivo" : track.source === "podcast" ? " · podcast" : ""}
           </span>
         </span>
       </button>
