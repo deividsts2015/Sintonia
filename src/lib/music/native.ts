@@ -64,8 +64,10 @@ export function loadDeviceTracks(): Track[] {
           ? Math.round(item.durationMs / 1000)
           : null,
       thumbnail: "",
-      // Servido pelo Android via shouldInterceptRequest, com suporte a Range.
-      url: `https://sintonia.local/audio/${mediaId}`,
+      // Same-origin de propósito: o Android intercepta este caminho em
+      // shouldInterceptRequest e serve o arquivo do MediaStore (com Range),
+      // sem CORS e sem a requisição sair para a rede/Vercel.
+      url: `https://sintonia-liard.vercel.app/__device_audio/${mediaId}`,
     });
   }
   return tracks;

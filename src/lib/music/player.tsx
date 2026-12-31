@@ -201,7 +201,9 @@ async function startPlayback(track: Track) {
       return;
     }
     audioEl.src = url;
-    if (track.live) audioEl.load();
+    // load() explícito: garante nova seleção de recurso ao trocar de faixa
+    // (inclusive retry da mesma faixa do aparelho após um erro).
+    audioEl.load();
     applyVolume();
     try {
       await audioEl.play();
