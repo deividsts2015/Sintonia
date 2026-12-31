@@ -8,7 +8,8 @@ export function Cover({
   className?: string;
 }) {
   if (track.thumbnail) {
-    return <img src={track.thumbnail} alt="" className={`scale-150 object-cover ${className}`} />;
+    const zoom = track.source === "youtube" ? "scale-150" : "";
+    return <img src={track.thumbnail} alt="" loading="lazy" className={`${zoom} object-cover ${className}`} />;
   }
   const letter = (track.title || "?").slice(0, 1).toUpperCase();
   return (

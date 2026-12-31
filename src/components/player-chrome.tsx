@@ -127,21 +127,33 @@ export function PlayerChrome() {
                   {liked ? "Curtida" : "Curtir"}
                 </button>
               </div>
-              <label className="mt-5 block">
-                <span className="sr-only">Posição</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1000}
-                  value={Math.round(ratio * 1000)}
-                  onChange={(event) => seekRatio(Number(event.target.value) / 1000)}
-                  className="w-full"
-                />
-                <span className="mt-1 flex justify-between text-xs text-muted tabular-nums">
-                  <span>{formatDuration(currentTime)}</span>
-                  <span>{formatDuration(duration || current.durationSec)}</span>
-                </span>
-              </label>
+              {current.live ? (
+                <div className="mt-5 flex items-center gap-2 text-sm text-primary">
+                  <span className="eq" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="font-mono font-bold tracking-widest uppercase">Ao vivo</span>
+                  <span className="text-muted tabular-nums">· {formatDuration(currentTime)} ouvindo</span>
+                </div>
+              ) : (
+                <label className="mt-5 block">
+                  <span className="sr-only">Posição</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1000}
+                    value={Math.round(ratio * 1000)}
+                    onChange={(event) => seekRatio(Number(event.target.value) / 1000)}
+                    className="w-full"
+                  />
+                  <span className="mt-1 flex justify-between text-xs text-muted tabular-nums">
+                    <span>{formatDuration(currentTime)}</span>
+                    <span>{formatDuration(duration || current.durationSec)}</span>
+                  </span>
+                </label>
+              )}
               <div className="mt-2 flex items-center justify-center gap-2">
                 <button type="button" aria-label="Aleatório" onClick={toggleShuffle} className={`grid size-11 place-items-center ${shuffle ? "text-primary" : "text-muted"}`}>
                   <Shuffle className="size-5" />
@@ -183,6 +195,10 @@ export function PlayerChrome() {
                   <ExternalLink className="size-4" />
                   Abrir no YouTube
                 </a>
+              ) : current.live ? (
+                <p className="mt-3 text-sm text-muted">Rádio ao vivo. Pausar e tocar volta para o momento atual da transmissão.</p>
+              ) : current.source === "podcast" ? (
+                <p className="mt-3 text-sm text-muted">Episódio de podcast, direto do feed do programa.</p>
               ) : (
                 <p className="mt-3 text-sm text-muted">Arquivo deste aparelho. Não passa pelo YouTube.</p>
               )}
@@ -206,7 +222,7 @@ export function PlayerChrome() {
         {current && !expanded ? (
           <div className="relative">
             <div className="absolute inset-x-0 top-0 h-0.5 bg-border">
-              <div className="h-full bg-primary" style={{ width: `${ratio * 100}%` }} />
+              <div className="h-full bg-primary" style={{ width: `${current.live ? 100 : ratio * 100}%` }} />
             </div>
             <div className="flex items-center gap-3 px-3 py-2 md:px-4">
               <button type="button" onClick={() => setExpanded(true)} className="flex min-w-0 flex-1 items-center gap-3 text-left">

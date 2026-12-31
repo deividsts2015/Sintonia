@@ -202,12 +202,12 @@ export function TrackRow({
           <span className="block truncate text-sm font-medium text-fg">{track.title}</span>
           <span className="block truncate text-xs text-muted">
             {track.artist}
-            {track.source === "local" ? " · neste aparelho" : ""}
+            {track.source === "local" ? " · neste aparelho" : track.live ? " · ao vivo" : track.source === "podcast" ? " · podcast" : ""}
           </span>
         </span>
       </button>
       <span className="hidden w-12 shrink-0 text-right text-xs text-muted tabular-nums sm:block">
-        {formatDuration(track.durationSec)}
+        {track.live ? "AO VIVO" : formatDuration(track.durationSec)}
       </span>
       <LikeButton track={track} />
       <AddMenu track={track} />
