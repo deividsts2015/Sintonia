@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Upload } from "lucide-react";
+import { RefreshCw, Smartphone, Upload } from "lucide-react";
 import { Cover } from "@/components/cover";
 import { SectionTitle, TrackRow } from "@/components/track-row";
 import { useLibrary, type Playlist } from "@/lib/music/library";
 import { deleteAudioFile, saveAudioFile } from "@/lib/music/local-db";
 import { useNav } from "@/lib/music/nav";
+import { isNativeApp, loadDeviceTracks, nativeBridge } from "@/lib/music/native";
 import { usePlayer } from "@/lib/music/player";
 import type { Track } from "@/lib/music/types";
 
@@ -34,6 +35,46 @@ export function LibraryView() {
   const addLocal = useLibrary((s) => s.addLocal);
   const removeLocal = useLibrary((s) => s.removeLocal);
   const playTrack = usePlayer((s) => s.playTrack);
+  const [native] = useState(() => isNativeApp());
+  const [deviceState, setDeviceState] = useState<
+    "idle" | "checking" | "no-permission" | "denied" | "loading" | "ready" | "error"
+  >("idle");
+  const [deviceTracks, setDeviceTracks] = useState<Track[]>([]);
+
+  const refreshDevice = useCallback(() => {
+    const bridge = nativeBridge();
+    if (!bridge) return;
+    if (!bridge.hasAudioPermission()) {
+      setDeviceState((prev) => (prev === "denied" ? "denied" : "no-permission"));
+      return;
+    }
+    setDeviceState("loading");
+    try {
+      setDeviceTracks(loadDeviceTracks());
+      setDeviceState("ready");
+    } catch {
+      setDeviceState("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!native || tab !== "device") return;
+    window.__sintoniaPermissionResult = (granted: boolean) => {
+      if (granted) refreshDevice();
+      else setDeviceState("denied");
+    };
+    refreshDevice();
+    return () => {
+      delete window.__sintoniaPermissionResult;
+    };
+  }, [native, tab, refreshDevice]);
+
+  function requestDevicePermission() {
+    const bridge = nativeBridge();
+    if (!bridge) return;
+    setDeviceState("checking");
+    bridge.requestAudioPermission();
+  }
 
   const liked = likedIds.map((id) => tracks[id]).filter((track) => Boolean(track));
   const recents = recentIds.map((id) => tracks[id]).filter((track) => Boolean(track));
@@ -132,6 +173,80 @@ export function LibraryView() {
             className="hidden"
             onChange={(event) => void onFiles(event.target.files)}
           />
+          {native ? (
+            <div className="mb-6">
+              <div className="mb-3 flex items-center gap-2">
+                <Smartphone className="size-4 text-primary" />
+                <p className="text-sm font-medium text-fg">Músicas do celular</p>
+                {deviceState === "ready" ? (
+                  <span className="text-xs text-muted">{deviceTracks.length} faixas</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={refreshDevice}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs text-fg"
+                >
+                  <RefreshCw className="size-3.5" />
+                  Atualizar
+                </button>
+              </div>
+              {deviceState === "no-permission" || deviceState === "checking" ? (
+                <div className="rounded-lg border border-border bg-surface px-4 py-6">
+                  <p className="font-display text-2xl text-fg">Suas músicas, sem enviar uma por uma</p>
+                  <p className="mt-1 text-sm text-muted">
+                    Permita o acesso aos áudios do aparelho e tudo que já está baixado aparece aqui
+                    automaticamente.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={requestDevicePermission}
+                    disabled={deviceState === "checking"}
+                    className="mt-4 rounded-full bg-primary px-4 py-2.5 text-sm text-primary-fg disabled:opacity-60"
+                  >
+                    {deviceState === "checking" ? "Pedindo permissão…" : "Permitir acesso às músicas"}
+                  </button>
+                </div>
+              ) : null}
+              {deviceState === "denied" ? (
+                <div className="rounded-lg border border-border bg-surface px-4 py-6">
+                  <p className="font-display text-2xl text-fg">Permissão negada</p>
+                  <p className="mt-1 text-sm text-muted">
+                    Sem acesso aos áudios eu não consigo listar as músicas do celular. Você pode tentar de
+                    novo ou enviar arquivos manualmente aqui embaixo.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={requestDevicePermission}
+                    className="mt-4 rounded-full bg-primary px-4 py-2.5 text-sm text-primary-fg"
+                  >
+                    Tentar de novo
+                  </button>
+                </div>
+              ) : null}
+              {deviceState === "loading" ? <p className="text-sm text-muted">Procurando músicas no aparelho…</p> : null}
+              {deviceState === "error" ? (
+                <p className="text-sm text-muted">Não consegui ler as músicas do aparelho. Toque em Atualizar.</p>
+              ) : null}
+              {deviceState === "ready" && deviceTracks.length === 0 ? (
+                <Empty title="Nenhuma música no aparelho" body="Baixe uma música no celular e toque em Atualizar." />
+              ) : null}
+              {deviceState === "ready" && deviceTracks.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => playTrack(deviceTracks[0], deviceTracks)}
+                    className="mb-3 rounded-full bg-primary px-4 py-2 text-sm text-primary-fg"
+                  >
+                    Tocar todas
+                  </button>
+                  {deviceTracks.map((track) => (
+                    <TrackRow key={track.id} track={track} queue={deviceTracks} />
+                  ))}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <p className="mb-2 text-sm font-medium text-fg">{native ? "Enviar manualmente" : "Enviar músicas"}</p>
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
@@ -141,7 +256,7 @@ export function LibraryView() {
             Enviar músicas
           </button>
           <p className="mb-4 text-sm text-muted text-pretty">
-            MP3, M4A, WAV e outros áudios ficam só neste navegador. A busca continua trazendo o que você não tem, direto do YouTube.
+            MP3, M4A, WAV e outros áudios enviados ficam só neste navegador. A busca continua trazendo o que você não tem, direto do YouTube.
           </p>
           {locals.length === 0 ? <Empty title="Nada enviado" body="Escolha os arquivos que você já tem." /> : null}
           {locals.map((track) => (
