@@ -3,7 +3,13 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useLibrary } from "@/lib/music/library";
 import { loadAudioUrl } from "@/lib/music/local-db";
-import { notifyNativePlayback } from "@/lib/music/native";
+import {
+  armVisibilityShield,
+  installVisibilityShield,
+  isNativeApp,
+  notifyNativePlayback,
+  realDocumentHidden,
+} from "@/lib/music/native";
 import { relatedTracks } from "@/lib/music/youtube";
 import type { Track } from "@/lib/music/types";
 
@@ -41,6 +47,7 @@ type YTPlayer = {
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   setVolume: (volume: number) => void;
   getCurrentTime: () => number;
+  getPlayerState?: () => number;
   getDuration: () => number;
   getVideoData?: () => { video_id?: string };
   destroy?: () => void;
@@ -61,6 +68,13 @@ let hostEl: HTMLDivElement | null = null;
 let scriptRequested = false;
 let errorStreak = 0;
 let generation = 0;
+// Intenção do usuário, separada do estado que o embed reporta: se o
+// YouTube pausar sozinho ao minimizar, `playing` continua true (UI e
+// notificação seguem) e tentamos retomar; pausa do usuário zera isto.
+let wantPlaying = false;
+let resumeAttempts = 0;
+let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+const RESUME_DELAYS_MS = [300, 1000, 2500, 5000, 9000, 15000];
 
 function isAudioSource(track: Track | null | undefined): boolean {
   return Boolean(track && track.source !== "youtube");
@@ -69,6 +83,39 @@ function isAudioSource(track: Track | null | undefined): boolean {
 function currentTrack(): Track | null {
   const { queue, index } = usePlayer.getState();
   return queue[index] ?? null;
+}
+
+function cancelResume() {
+  if (resumeTimer) clearTimeout(resumeTimer);
+  resumeTimer = null;
+}
+
+function scheduleYouTubeResume() {
+  if (!isNativeApp() || !wantPlaying || resumeTimer) return;
+  const track = currentTrack();
+  if (!track || track.source !== "youtube") return;
+  if (resumeAttempts >= RESUME_DELAYS_MS.length) {
+    // O embed impôs a pausa mesmo assim: aceita e reflete na UI/serviço.
+    wantPlaying = false;
+    armVisibilityShield(false);
+    usePlayer.setState({ playing: false });
+    return;
+  }
+  const delay = RESUME_DELAYS_MS[resumeAttempts];
+  resumeAttempts += 1;
+  const trackId = track.id;
+  resumeTimer = setTimeout(() => {
+    resumeTimer = null;
+    const now = currentTrack();
+    if (!wantPlaying || !now || now.id !== trackId || now.source !== "youtube") return;
+    try {
+      yt?.playVideo();
+    } catch {
+      /* player ainda não pronto */
+    }
+    // Se continuar pausado, o onStateChange/watchdog agenda a próxima.
+    scheduleYouTubeResume();
+  }, delay);
 }
 
 function applyVolume() {
@@ -107,6 +154,8 @@ function handleEnded() {
 }
 
 function ensureYt(videoId: string) {
+  installVisibilityShield();
+  armVisibilityShield(true);
   const boot = () => {
     if (!hostEl || !window.YT?.Player) return;
     if (!yt) {
@@ -132,9 +181,17 @@ function ensureYt(videoId: string) {
             if (playingId && playingId !== track.id) return;
             if (ev.data === 1) {
               errorStreak = 0;
+              resumeAttempts = 0;
+              cancelResume();
               usePlayer.setState({ playing: true });
             } else if (ev.data === 2) {
-              usePlayer.setState({ playing: false });
+              if (wantPlaying && isNativeApp()) {
+                // Pausa imposta (minimizou/tela apagou), não do usuário:
+                // mantém playing=true e tenta retomar com limite.
+                scheduleYouTubeResume();
+              } else {
+                usePlayer.setState({ playing: false });
+              }
             } else if (ev.data === 0) {
               handleEnded();
             }
@@ -142,6 +199,8 @@ function ensureYt(videoId: string) {
           onError: () => {
             errorStreak += 1;
             if (errorStreak >= 3) {
+              wantPlaying = false;
+              armVisibilityShield(false);
               usePlayer.setState({ playing: false });
               toast.error("Não consegui tocar as próximas faixas.");
               return;
@@ -179,6 +238,8 @@ async function startPlayback(track: Track) {
   useLibrary.getState().remember(track);
   useLibrary.getState().touchRecent(track);
   if (isAudioSource(track)) {
+    armVisibilityShield(false);
+    cancelResume();
     try {
       yt?.pauseVideo();
     } catch {
@@ -230,6 +291,9 @@ async function startPlayback(track: Track) {
 }
 
 function armQueue(track: Track, queue: Track[] | undefined) {
+  wantPlaying = true;
+  resumeAttempts = 0;
+  cancelResume();
   const list = queue && queue.length > 0 ? queue : [track];
   const index = Math.max(
     0,
@@ -270,11 +334,18 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const track = currentTrack();
     if (!track) return;
     if (get().playing) {
+      // Pausa do usuário: nenhuma retomada automática depois disto.
+      wantPlaying = false;
+      cancelResume();
+      armVisibilityShield(false);
       if (track.source === "youtube") yt?.pauseVideo();
       else audioEl?.pause();
       set({ playing: false });
       return;
     }
+    wantPlaying = true;
+    resumeAttempts = 0;
+    if (track.source === "youtube") armVisibilityShield(true);
     set({ playing: true });
     if (track.source === "youtube") {
       if (yt) yt.playVideo();
@@ -294,6 +365,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   next: () => {
     const { queue, index, repeat } = get();
     if (queue.length === 0) return;
+    wantPlaying = true;
+    resumeAttempts = 0;
+    cancelResume();
     if (index < queue.length - 1) {
       const track = queue[index + 1];
       set({ index: index + 1, currentTime: 0, playing: true, duration: track.durationSec ?? 0 });
@@ -312,6 +386,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         .then((more) => {
           const fresh = more.filter((track) => !queue.some((item) => item.id === track.id));
           if (!fresh.length) {
+            wantPlaying = false;
+            armVisibilityShield(false);
             set({ playing: false });
             return;
           }
@@ -326,9 +402,15 @@ export const usePlayer = create<PlayerState>((set, get) => ({
           });
           void startPlayback(track);
         })
-        .catch(() => set({ playing: false }));
+        .catch(() => {
+          wantPlaying = false;
+          armVisibilityShield(false);
+          set({ playing: false });
+        });
       return;
     }
+    wantPlaying = false;
+    armVisibilityShield(false);
     audioEl?.pause();
     set({ playing: false });
   },
@@ -346,6 +428,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       return;
     }
     const track = queue[index - 1];
+    wantPlaying = true;
+    resumeAttempts = 0;
+    cancelResume();
     set({ index: index - 1, currentTime: 0, playing: true, duration: track.durationSec ?? 0 });
     void startPlayback(track);
   },
@@ -483,6 +568,7 @@ export function PlayerEngine() {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
+    installVisibilityShield();
     bindAudioElement(audioRef.current);
     // Botões da notificação do APK chamam esta função.
     window.__sintoniaNativeCommand = (command: string) => {
@@ -519,6 +605,16 @@ export function PlayerEngine() {
     const timer = setInterval(() => {
       const track = currentTrack();
       if (!track || track.source !== "youtube" || !yt || !usePlayer.getState().playing) return;
+      // Watchdog: embed pausado com o app minimizado e o usuário querendo
+      // tocar -> retomada limitada (o timer pode ser estrangulado oculto,
+      // por isso ele complementa o onStateChange, não substitui).
+      if (wantPlaying && isNativeApp() && realDocumentHidden()) {
+        try {
+          if (yt.getPlayerState?.() === 2) scheduleYouTubeResume();
+        } catch {
+          /* player ainda não pronto */
+        }
+      }
       const duration = yt.getDuration?.() || 0;
       const currentTime = yt.getCurrentTime?.() || 0;
       if (duration > 0) usePlayer.setState({ currentTime, duration });
